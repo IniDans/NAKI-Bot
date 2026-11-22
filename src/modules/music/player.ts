@@ -14,11 +14,16 @@ import { embedUtils } from '../../utils/embed.js';
 import { appLogger } from '../../utils/logger.js';
 import { advance, MAX_QUEUE_SIZE, shuffled, type LoopMode, type Track } from './logic.js';
 import { controls, nowPlayingEmbed, type PanelState } from './panel.js';
+import { findLyrics, lineAt, type LyricLine } from './lyrics.js';
 import { ensurePlayable, openStream, type AudioStream } from './sources.js';
+import { VoiceStatus } from './voice-status.js';
 
 const IDLE_LEAVE_MS = 3 * 60_000;
 const ALONE_LEAVE_MS = 2 * 60_000;
 const MAX_FAILURES_IN_A_ROW = 3;
+const LYRIC_TICK_MS = 250;
+/** Send a line slightly early so it shows up as it is sung, after the request round trip. */
+const LYRIC_LEAD_MS = 400;
 
 let nextKey = 0;
 
@@ -40,6 +45,11 @@ export class GuildMusic {
   private destroyed = false;
   private idleTimer: NodeJS.Timeout | null = null;
   private aloneTimer: NodeJS.Timeout | null = null;
+  private lyrics: LyricLine[] | null = null;
+  private lyricTimer: NodeJS.Timeout | null = null;
+  private lyricText = '';
+  private status: VoiceStatus | null = null;
+  private toldAboutStatus = false;
 
   constructor(
     readonly guildId: string,
@@ -166,7 +176,12 @@ export class GuildMusic {
     this.current = null;
     this.audio?.kill();
     this.player.stop(true);
-    if (this.connection.state.status !== VoiceConnectionStatus.Destroyed) this.connection.destroy();
+    this.stopLyrics();
+    // Clear the channel status while still connected, then leave.
+    const cleared = this.status?.clearNow() ?? Promise.resolve();
+    void Promise.race([cleared, new Promise((resolve) => setTimeout(resolve, 2_000))]).finally(() => {
+      if (this.connection.state.status !== VoiceConnectionStatus.Destroyed) this.connection.destroy();
+    });
     void this.closePanel();
     this.onDestroy();
   }
@@ -175,6 +190,7 @@ export class GuildMusic {
 
   private async finished(): Promise<void> {
     if (this.destroyed || this.starting) return;
+    this.stopLyrics();
     // A track that ends within a second with an error never really played. Skipping
     // right after it starts also kills yt-dlp, so that does not count.
     const failed =
@@ -225,6 +241,7 @@ export class GuildMusic {
     this.audio = openStream(track.youtubeId!);
     this.resource = createAudioResource(this.audio.stream, { inputType: StreamType.OggOpus });
     this.player.play(this.resource);
+    this.showLyrics(track);
     // Count the track as working once it has actually played for a bit.
     const resource = this.resource;
     setTimeout(() => {
@@ -245,9 +262,61 @@ export class GuildMusic {
 
   private async wentIdle(): Promise<void> {
     this.current = null;
+    this.stopLyrics();
+    this.status?.clear();
     await this.closePanel('✅ Queue finished. Add more with `/play`.');
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.destroy(), IDLE_LEAVE_MS);
+  }
+
+  // ─── Lyrics in the voice channel status ───────────────────────────────────
+
+  private voiceStatus(): VoiceStatus | null {
+    const channelId = this.channelId;
+    if (!channelId) return null;
+    if (this.status?.channelId !== channelId) {
+      // Moved to another channel: tidy up the old one.
+      this.status?.clear();
+      this.status = new VoiceStatus(this.textChannel.client, channelId, () => {
+        if (this.destroyed || this.toldAboutStatus) return;
+        this.toldAboutStatus = true;
+        void this.notice('🎤 To show lyrics under the voice channel name, give NAKI the **Set Voice Channel Status** permission.');
+      });
+    }
+    return this.status;
+  }
+
+  /** Shows the song title right away, then the line being sung once lyrics are found. */
+  private showLyrics(track: Track): void {
+    this.stopLyrics();
+    this.lyrics = null;
+    this.lyricText = '';
+    this.lyricTick();
+    this.lyricTimer = setInterval(() => this.lyricTick(), LYRIC_TICK_MS);
+    this.lyricTimer.unref();
+    void findLyrics(track).then((lines) => {
+      if (!this.destroyed && this.current === track) this.lyrics = lines;
+    });
+  }
+
+  private lyricTick(): void {
+    const track = this.current;
+    if (!track || !this.resource) return;
+    let text = `🎵 ${track.title}`;
+    if (this.paused) text = `⏸️ ${track.title}`;
+    else if (this.lyrics) {
+      const index = lineAt(this.lyrics, this.resource.playbackDuration + LYRIC_LEAD_MS);
+      // Before the first line and during instrumental breaks the title stays up.
+      if (index >= 0 && this.lyrics[index].text) text = `🎤 ${this.lyrics[index].text}`;
+    }
+    if (text === this.lyricText) return;
+    this.lyricText = text;
+    this.voiceStatus()?.set(text);
+  }
+
+  private stopLyrics(): void {
+    if (this.lyricTimer) clearInterval(this.lyricTimer);
+    this.lyricTimer = null;
   }
 
   // ─── Messages ─────────────────────────────────────────────────────────────
