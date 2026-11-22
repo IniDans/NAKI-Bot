@@ -12,7 +12,7 @@ import {
 import type { GuildTextBasedChannel, Message } from 'discord.js';
 import { embedUtils } from '../../utils/embed.js';
 import { appLogger } from '../../utils/logger.js';
-import { advance, MAX_QUEUE_SIZE, shuffled, type LoopMode, type Track } from './logic.js';
+import { advance, fadeFilter, MAX_QUEUE_SIZE, playedSec, shuffled, type LoopMode, type Track } from './logic.js';
 import { controls, nowPlayingEmbed, type PanelState } from './panel.js';
 import { findLyrics, lineAt, type LyricLine } from './lyrics.js';
 import { ensurePlayable, openStream, type AudioStream } from './sources.js';
@@ -238,7 +238,7 @@ export class GuildMusic {
       return this.moveOn(true);
     }
 
-    this.audio = openStream(track.youtubeId!);
+    this.audio = openStream(track.youtubeId!, fadeFilter(playedSec(track)));
     this.resource = createAudioResource(this.audio.stream, { inputType: StreamType.OggOpus });
     this.player.play(this.resource);
     this.showLyrics(track);

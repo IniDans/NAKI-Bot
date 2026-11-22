@@ -238,6 +238,7 @@ export async function ensurePlayable(track: Track): Promise<boolean> {
   if (!best) return false;
   track.youtubeId = best.id;
   track.durationSec ??= best.durationSec;
+  track.videoSec = best.durationSec;
   track.thumbnail ??= thumb(best.id);
   return true;
 }
@@ -252,7 +253,7 @@ export interface AudioStream {
 }
 
 /** yt-dlp downloads the best audio to stdout, ffmpeg turns it into Ogg Opus for Discord. */
-export function openStream(youtubeId: string): AudioStream {
+export function openStream(youtubeId: string, filter: string): AudioStream {
   let lastError: string | null = null;
   const note = (from: string) => (chunk: Buffer) => {
     const line = chunk.toString().trim().split(/\r?\n/).pop();
@@ -264,7 +265,7 @@ export function openStream(youtubeId: string): AudioStream {
   });
   const ffmpeg = spawn(
     FFMPEG,
-    ['-loglevel', 'error', '-i', 'pipe:0', '-vn', '-c:a', 'libopus', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-f', 'ogg', 'pipe:1'],
+    ['-loglevel', 'error', '-i', 'pipe:0', '-vn', '-af', filter, '-c:a', 'libopus', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-f', 'ogg', 'pipe:1'],
     { windowsHide: true },
   );
   ytdlp.stdout.pipe(ffmpeg.stdin);

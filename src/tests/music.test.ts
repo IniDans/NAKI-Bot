@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   advance,
+  fadeFilter,
   formatDuration,
   nextLoop,
   parseQuery,
   pickBest,
+  playedSec,
   shuffled,
   spotifySearchText,
   type Candidate,
@@ -113,5 +115,22 @@ describe('queue order', () => {
 
   it('formats durations', () => {
     expect([formatDuration(65), formatDuration(3725), formatDuration(null)]).toEqual(['1:05', '1:02:05', 'live']);
+  });
+});
+
+describe('fades between songs', () => {
+  it('fades in and out when the length is known', () => {
+    expect(fadeFilter(200)).toBe('afade=t=in:st=0:d=1.5,afade=t=out:st=195:d=5');
+  });
+
+  it('only fades in for unknown or very short lengths', () => {
+    expect(fadeFilter(null)).toBe('afade=t=in:st=0:d=1.5');
+    expect(fadeFilter(20)).toBe('afade=t=in:st=0:d=1.5');
+  });
+
+  it('uses the YouTube video length, not the Spotify one', () => {
+    expect(playedSec({ source: 'youtube', durationSec: 180 })).toBe(180);
+    expect(playedSec({ source: 'spotify', durationSec: 180 })).toBeNull();
+    expect(playedSec({ source: 'spotify', durationSec: 180, videoSec: 214 })).toBe(214);
   });
 });

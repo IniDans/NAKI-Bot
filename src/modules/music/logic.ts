@@ -22,6 +22,8 @@ export interface Track {
   thumbnail?: string;
   /** Known for YouTube tracks; looked up just before playing for Spotify tracks. */
   youtubeId?: string;
+  /** Length of the YouTube video that plays; can differ from the Spotify length. */
+  videoSec?: number | null;
   lookup?: { query: string; durationSec?: number };
   requestedBy: string;
   /** Set when queued, so a stale queue menu removes the right song. */
@@ -169,6 +171,24 @@ export function shuffled<T>(items: T[], random: () => number = Math.random): T[]
 
 export function nextLoop(mode: LoopMode): LoopMode {
   return mode === 'off' ? 'track' : mode === 'track' ? 'queue' : 'off';
+}
+
+const FADE_IN_SEC = 1.5;
+const FADE_OUT_SEC = 5;
+
+/** Length of the audio that actually plays, when it is known. */
+export function playedSec(track: Pick<Track, 'source' | 'durationSec' | 'videoSec'>): number | null {
+  return track.videoSec ?? (track.source === 'youtube' ? track.durationSec : null);
+}
+
+/**
+ * ffmpeg filter that fades a song in at the start and out at the end, so one song
+ * flows into the next. The fade-out needs the exact length, so it is left off when unknown.
+ */
+export function fadeFilter(lengthSec: number | null): string {
+  const filters = [`afade=t=in:st=0:d=${FADE_IN_SEC}`];
+  if (lengthSec && lengthSec >= 30) filters.push(`afade=t=out:st=${lengthSec - FADE_OUT_SEC}:d=${FADE_OUT_SEC}`);
+  return filters.join(',');
 }
 
 export function formatDuration(sec: number | null): string {
