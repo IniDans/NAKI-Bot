@@ -19,6 +19,33 @@ export interface CardInput {
   accent?: string | null;
   /** Optional picture drawn behind everything, cropped to fill the card. */
   background?: Buffer | null;
+  /** First line in two tones: this word in the accent colour, then the server name. Default "Welcome to". */
+  lead?: string;
+  /** Custom first line (already filled in), drawn whole in the accent colour instead of lead + server name. */
+  title?: string | null;
+  /** Custom bottom line (already filled in). Default "You are our 42nd member". */
+  subtitle?: string | null;
+}
+
+export interface CardTextContext {
+  username: string;
+  displayName: string;
+  serverName: string;
+  memberCount: number;
+}
+
+/** Fills card text templates: the usual placeholders plus {ordinal} ("42nd"). {mention} becomes @username. */
+export function renderCardText(template: string, context: CardTextContext): string {
+  const values: Record<string, string> = {
+    '{ordinal}': ordinal(context.memberCount),
+    '{user}': context.username,
+    '{username}': context.username,
+    '{displayname}': context.displayName,
+    '{mention}': `@${context.username}`,
+    '{server}': context.serverName,
+    '{membercount}': String(context.memberCount),
+  };
+  return Object.entries(values).reduce((text, [token, value]) => text.split(token).join(value), template).trim();
 }
 
 /** "#abc" or "#aabbcc" (case-insensitive); anything else falls back to the default accent. */
@@ -87,7 +114,7 @@ function drawBackground(ctx: SKRSContext2D, image: CanvasImage) {
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 }
 
-/** PNG welcome card: avatar on the left, name and member number on the right, accent rule on the edge. */
+/** PNG greeting card: avatar on the left, name and member number on the right, accent rule on the edge. */
 export async function renderWelcomeCard(input: CardInput): Promise<Buffer> {
   const family = ensureFont();
   const accent = parseAccent(input.accent);
@@ -121,13 +148,19 @@ export async function renderWelcomeCard(input: CardInput): Promise<Buffer> {
 
   ctx.fillStyle = accent;
   ctx.font = `26px ${family}`;
-  ctx.fillText('Welcome to', left, 104);
-  ctx.fillStyle = MUTED;
-  ctx.fillText(
-    fitText(input.serverName, maxWidth - ctx.measureText('Welcome to ').width, (s) => ctx.measureText(s).width),
-    left + ctx.measureText('Welcome to ').width,
-    104,
-  );
+  const title = input.title?.trim();
+  if (title) {
+    ctx.fillText(fitText(title, maxWidth, (s) => ctx.measureText(s).width), left, 104);
+  } else {
+    const lead = input.lead ?? 'Welcome to';
+    ctx.fillText(lead, left, 104);
+    ctx.fillStyle = MUTED;
+    ctx.fillText(
+      fitText(input.serverName, maxWidth - ctx.measureText(`${lead} `).width, (s) => ctx.measureText(s).width),
+      left + ctx.measureText(`${lead} `).width,
+      104,
+    );
+  }
 
   // The name shrinks a little before it gets cut off.
   let size = 64;
@@ -146,7 +179,8 @@ export async function renderWelcomeCard(input: CardInput): Promise<Buffer> {
   ctx.fillStyle = PANEL;
   ctx.fillRect(left, 258, maxWidth, 2);
   ctx.fillStyle = TEXT;
-  ctx.fillText(`You are our ${ordinal(input.memberCount)} member`, left, 300);
+  const subtitle = input.subtitle?.trim() || `You are our ${ordinal(input.memberCount)} member`;
+  ctx.fillText(fitText(subtitle, maxWidth, (s) => ctx.measureText(s).width), left, 300);
 
   return canvas.toBuffer('image/png');
 }

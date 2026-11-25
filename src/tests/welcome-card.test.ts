@@ -1,7 +1,8 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
 import { buildGreetingEmbed, readGreetingEmbed, safeImageUrl } from '../utils/greeting-embed.js';
-import { DEFAULT_CARD_ACCENT, fitText, ordinal, parseAccent, renderWelcomeCard } from '../modules/welcome/card.js';
+import { DEFAULT_CARD_ACCENT, fitText, ordinal, parseAccent, renderCardText, renderWelcomeCard } from '../modules/welcome/card.js';
+import { markAsTest } from '../modules/greetingTest/index.js';
 
 describe('parseAccent', () => {
   it('accepts long and short hex colours', () => {
@@ -79,8 +80,13 @@ describe('greeting embed', () => {
   it('reads dashboard embed settings', () => {
     expect(readGreetingEmbed(null)).toBeNull();
     expect(readGreetingEmbed([])).toBeNull();
-    expect(readGreetingEmbed({})).toEqual({ title: null, avatar: false });
-    expect(readGreetingEmbed({ title: '  Hi {username} ', avatar: true })).toEqual({ title: 'Hi {username}', avatar: true });
+    expect(readGreetingEmbed({})).toEqual({ title: null, avatar: false, footer: null, timestamp: false });
+    expect(readGreetingEmbed({ title: '  Hi {username} ', avatar: true, footer: ' {server} ', timestamp: true })).toEqual({
+      title: 'Hi {username}',
+      avatar: true,
+      footer: '{server}',
+      timestamp: true,
+    });
   });
 
   it('only accepts https image links', () => {
@@ -113,5 +119,55 @@ describe('greeting embed', () => {
     expect(embed.title).toBeUndefined();
     expect(embed.thumbnail).toBeUndefined();
     expect(embed.image).toBeUndefined();
+    expect(embed.footer).toBeUndefined();
+    expect(embed.timestamp).toBeUndefined();
+  });
+
+  it('adds the footer and send time when asked', () => {
+    const embed = buildGreetingEmbed({
+      description: 'Hi',
+      title: null,
+      color: 1,
+      thumbnailUrl: null,
+      imageUrl: null,
+      footer: 'Member #42',
+      timestamp: true,
+    }).toJSON();
+    expect(embed.footer).toEqual({ text: 'Member #42' });
+    expect(typeof embed.timestamp).toBe('string');
+  });
+});
+
+describe('card text', () => {
+  const context = { username: 'alice', displayName: 'Alice', serverName: 'NAKI', memberCount: 22 };
+
+  it('fills placeholders and the ordinal', () => {
+    expect(renderCardText('{displayname} is our {ordinal} member of {membercount} in {server}', context)).toBe(
+      'Alice is our 22nd member of 22 in NAKI',
+    );
+    expect(renderCardText(' Bye {mention} ', context)).toBe('Bye @alice');
+  });
+
+  it('renders custom title and subtitle', async () => {
+    const png = await renderWelcomeCard({
+      displayName: 'Someone',
+      username: 'someone',
+      serverName: 'Test Server',
+      memberCount: 42,
+      avatar: null,
+      lead: 'Goodbye from',
+      title: 'See you around',
+      subtitle: 'We now have 41 members',
+    });
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+  });
+});
+
+describe('greeting test messages', () => {
+  it('never ping and say they are a test', () => {
+    const payload = markAsTest({ content: '<@1>', allowedMentions: { users: ['1'] } });
+    expect(payload.allowedMentions).toEqual({ parse: [] });
+    expect(payload.content).toBe('<@1>\n-# Test message sent from the dashboard');
+    expect(markAsTest({ embeds: [] }).content).toBe('-# Test message sent from the dashboard');
   });
 });

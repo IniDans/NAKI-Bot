@@ -1,10 +1,10 @@
-﻿import { AttachmentBuilder, GuildMember, type MessageCreateOptions } from 'discord.js';
+﻿import { GuildMember, type MessageCreateOptions } from 'discord.js';
 import { guildService } from '../../services/database/guild.service.js';
 import { renderPlaceholders } from '../../utils/placeholders.js';
 import { appLogger } from '../../utils/logger.js';
 import { Colors } from '../../config/constants.js';
 import { buildGreetingEmbed, readGreetingEmbed, safeImageUrl } from '../../utils/greeting-embed.js';
-import { fetchImage, renderWelcomeCard } from './card.js';
+import { buildGreetingCard } from './greeting-card.js';
 
 export const DEFAULT_WELCOME_MESSAGE = 'Welcome {mention} to **{server}**! You are member #{membercount}.';
 
@@ -21,40 +21,31 @@ export function buildWelcomeContent(member: GuildMember, template = DEFAULT_WELC
 
 type WelcomeConfig = Awaited<ReturnType<typeof guildService.getWelcomeConfig>>;
 const CARD_NAME = 'welcome.png';
-
-async function buildCard(member: GuildMember, accent: string | null, backgroundUrl: string | null): Promise<AttachmentBuilder | null> {
-  try {
-    const [avatar, background] = await Promise.all([
-      fetchImage(member.displayAvatarURL({ extension: 'png', size: 256 })),
-      backgroundUrl ? fetchImage(backgroundUrl) : Promise.resolve(null),
-    ]);
-    const png = await renderWelcomeCard({
-      displayName: member.displayName,
-      username: member.user.username,
-      serverName: member.guild.name,
-      memberCount: member.guild.memberCount,
-      avatar,
-      accent,
-      background,
-    });
-    return new AttachmentBuilder(png, { name: CARD_NAME });
-  } catch (error) {
-    // A broken card should never cost the member their welcome message.
-    appLogger.warn('Welcome card render failed', 'Welcome', {
-      guildId: member.guild.id,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
-}
+export const DEFAULT_WELCOME_CARD_SUBTITLE = 'You are our {ordinal} member';
 
 /** Text, optional embed and optional image card, used for every join. */
-async function buildPayload(member: GuildMember, config: WelcomeConfig): Promise<MessageCreateOptions> {
+export async function buildWelcomePayload(member: GuildMember, config: WelcomeConfig): Promise<MessageCreateOptions> {
   const template = config.message ?? DEFAULT_WELCOME_MESSAGE;
   const content = buildWelcomeContent(member, template);
   const imageUrl = safeImageUrl(config.imageUrl);
   // With the card on, the background image is drawn inside the card instead of shown on its own.
-  const card = config.cardEnabled ? await buildCard(member, config.cardAccent, imageUrl) : null;
+  const card = config.cardEnabled
+    ? await buildGreetingCard({
+        guildId: member.guild.id,
+        avatarUrl: member.displayAvatarURL({ extension: 'png', size: 256 }),
+        username: member.user.username,
+        displayName: member.displayName,
+        serverName: member.guild.name,
+        memberCount: member.guild.memberCount,
+        accent: config.cardAccent,
+        backgroundUrl: imageUrl,
+        lead: 'Welcome to',
+        titleTemplate: config.cardTitle,
+        subtitleTemplate: config.cardSubtitle,
+        defaultSubtitle: DEFAULT_WELCOME_CARD_SUBTITLE,
+        fileName: CARD_NAME,
+      })
+    : null;
   const payload: MessageCreateOptions = {
     allowedMentions: { users: [member.id], roles: [], repliedUser: false },
     files: card ? [card] : [],
@@ -69,6 +60,8 @@ async function buildPayload(member: GuildMember, config: WelcomeConfig): Promise
         color: config.color ?? Colors.WELCOME,
         thumbnailUrl: settings.avatar ? member.displayAvatarURL({ extension: 'png', size: 256 }) : null,
         imageUrl: card ? `attachment://${CARD_NAME}` : imageUrl,
+        footer: settings.footer ? buildWelcomeContent(member, settings.footer) : null,
+        timestamp: settings.timestamp,
       });
       payload.embeds = [embed];
       // Mentions inside an embed never ping, so the mention also goes in the message text.
@@ -101,7 +94,7 @@ export const welcomeModule = {
       return false;
     }
 
-    await channel.send(await buildPayload(member, config));
+    await channel.send(await buildWelcomePayload(member, config));
     return true;
   },
 };

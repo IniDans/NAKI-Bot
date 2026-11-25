@@ -6,6 +6,7 @@ import { appLogger } from '../../utils/logger.js';
 import { autoMessagesModule } from '../automessages/index.js';
 import { automodModule } from '../automod/index.js';
 import { giveawaysModule } from '../giveaways/index.js';
+import { greetingTestModule } from '../greetingTest/index.js';
 import { levelingModule } from '../leveling/index.js';
 import { statsModule } from '../stats/index.js';
 import { tempVoiceModule } from '../tempvoice/index.js';
@@ -38,6 +39,7 @@ function apply(client: Client, guildId: string): void {
   autoMessagesModule.runDueNow(client);
   giveawaysModule.pollNow();
   statsModule.updateNow(client);
+  void greetingTestModule.run(client, guildId);
 }
 
 async function poll(client: Client): Promise<void> {

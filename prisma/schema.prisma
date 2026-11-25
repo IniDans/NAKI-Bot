@@ -50,6 +50,8 @@ model Guild {
   memberLevels       MemberLevel[]
   giveaways          Giveaway[]
   tempVoiceChannels  TempVoiceChannel[]
+  greetingImages     GreetingImage[]
+  greetingTests      GreetingTest[]
 
   @@index([guildId])
 }
@@ -111,7 +113,7 @@ model WelcomeConfig {
   enabled     Boolean @default(false)
   channelId   String?
   message     String? @db.Text
-  // Embed mode when set: { title: string | null, avatar: boolean }; the message text becomes the description
+  // Embed mode when set: { title, avatar, footer, timestamp }; the message text becomes the description
   embedData   Json?
   color       Int?
   // Background image: the embed's big image, or the card's background when the card is on
@@ -119,6 +121,9 @@ model WelcomeConfig {
   // Generated image card (avatar, name, member number) attached to the welcome message
   cardEnabled Boolean @default(false)
   cardAccent  String?
+  // Card text templates (placeholders + {ordinal}); null keeps the built-in text
+  cardTitle    String? @db.VarChar(120)
+  cardSubtitle String? @db.VarChar(160)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -139,9 +144,44 @@ model LeaveConfig {
   embedData Json?
   color     Int?
   imageUrl  String? @db.Text
+  // Same image card as welcome, with goodbye text
+  cardEnabled  Boolean @default(false)
+  cardAccent   String?
+  cardTitle    String? @db.VarChar(120)
+  cardSubtitle String? @db.VarChar(160)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([guildId])
+}
+
+// Background images uploaded in the dashboard, served from <dashboard>/img/<id>
+model GreetingImage {
+  id      String @id @default(cuid())
+  guildId String
+  guild   Guild  @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+
+  contentType String
+  size        Int
+  data        Bytes  @db.MediumBlob
+
+  createdAt DateTime @default(now())
+
+  @@index([guildId])
+}
+
+// "Send test" requests from the dashboard; the bot sends the greeting for userId and writes the result
+model GreetingTest {
+  id      String @id @default(cuid())
+  guildId String
+  guild   Guild  @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+
+  kind   String // welcome, leave
+  userId String
+  result String? @db.Text // "sent", or why it failed
+
+  createdAt DateTime @default(now())
 
   @@index([guildId])
 }
