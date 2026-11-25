@@ -111,8 +111,10 @@ model WelcomeConfig {
   enabled     Boolean @default(false)
   channelId   String?
   message     String? @db.Text
+  // Embed mode when set: { title: string | null, avatar: boolean }; the message text becomes the description
   embedData   Json?
   color       Int?
+  // Background image: the embed's big image, or the card's background when the card is on
   imageUrl    String? @db.Text
   // Generated image card (avatar, name, member number) attached to the welcome message
   cardEnabled Boolean @default(false)
@@ -134,6 +136,9 @@ model LeaveConfig {
   enabled   Boolean @default(false)
   channelId String?
   message   String? @db.Text
+  embedData Json?
+  color     Int?
+  imageUrl  String? @db.Text
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

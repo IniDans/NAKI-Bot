@@ -1,9 +1,10 @@
-﻿import { AttachmentBuilder, EmbedBuilder, GuildMember, TextChannel, type MessageCreateOptions } from 'discord.js';
+﻿import { AttachmentBuilder, GuildMember, TextChannel, type MessageCreateOptions } from 'discord.js';
 import { guildService } from '../../services/database/guild.service.js';
 import { renderPlaceholders } from '../../utils/placeholders.js';
 import { appLogger } from '../../utils/logger.js';
 import { Colors } from '../../config/constants.js';
-import { fetchAvatar, renderWelcomeCard } from './card.js';
+import { buildGreetingEmbed, readGreetingEmbed, safeImageUrl } from '../../utils/greeting-embed.js';
+import { fetchImage, renderWelcomeCard } from './card.js';
 
 export const DEFAULT_WELCOME_MESSAGE = 'Welcome {mention} to **{server}**! You are member #{membercount}.';
 
@@ -21,9 +22,12 @@ export function buildWelcomeContent(member: GuildMember, template = DEFAULT_WELC
 type WelcomeConfig = Awaited<ReturnType<typeof guildService.getWelcomeConfig>>;
 const CARD_NAME = 'welcome.png';
 
-async function buildCard(member: GuildMember, accent: string | null): Promise<AttachmentBuilder | null> {
+async function buildCard(member: GuildMember, accent: string | null, backgroundUrl: string | null): Promise<AttachmentBuilder | null> {
   try {
-    const avatar = await fetchAvatar(member.displayAvatarURL({ extension: 'png', size: 256 }));
+    const [avatar, background] = await Promise.all([
+      fetchImage(member.displayAvatarURL({ extension: 'png', size: 256 })),
+      backgroundUrl ? fetchImage(backgroundUrl) : Promise.resolve(null),
+    ]);
     const png = await renderWelcomeCard({
       displayName: member.displayName,
       username: member.user.username,
@@ -31,6 +35,7 @@ async function buildCard(member: GuildMember, accent: string | null): Promise<At
       memberCount: member.guild.memberCount,
       avatar,
       accent,
+      background,
     });
     return new AttachmentBuilder(png, { name: CARD_NAME });
   } catch (error) {
@@ -45,23 +50,29 @@ async function buildCard(member: GuildMember, accent: string | null): Promise<At
 
 /** Text, optional embed and optional image card, used for every join. */
 async function buildPayload(member: GuildMember, config: WelcomeConfig): Promise<MessageCreateOptions> {
-  const content = buildWelcomeContent(member, config.message ?? DEFAULT_WELCOME_MESSAGE);
-  const card = config.cardEnabled ? await buildCard(member, config.cardAccent) : null;
+  const template = config.message ?? DEFAULT_WELCOME_MESSAGE;
+  const content = buildWelcomeContent(member, template);
+  const imageUrl = safeImageUrl(config.imageUrl);
+  // With the card on, the background image is drawn inside the card instead of shown on its own.
+  const card = config.cardEnabled ? await buildCard(member, config.cardAccent, imageUrl) : null;
   const payload: MessageCreateOptions = {
     allowedMentions: { users: [member.id], roles: [], repliedUser: false },
     files: card ? [card] : [],
   };
 
-  if (config.embedData && typeof config.embedData === 'object') {
+  const settings = readGreetingEmbed(config.embedData);
+  if (settings) {
     try {
-      const raw = config.embedData as Record<string, unknown>;
-      const embed = new EmbedBuilder(raw)
-        .setDescription(buildWelcomeContent(member, String(raw.description ?? content)))
-        .setColor(config.color ?? Colors.WELCOME);
-      // The card takes the embed's image slot; a configured image is used only without a card.
-      if (card) embed.setImage(`attachment://${CARD_NAME}`);
-      else if (config.imageUrl) embed.setImage(config.imageUrl);
+      const embed = buildGreetingEmbed({
+        description: content,
+        title: settings.title ? buildWelcomeContent(member, settings.title) : null,
+        color: config.color ?? Colors.WELCOME,
+        thumbnailUrl: settings.avatar ? member.displayAvatarURL({ extension: 'png', size: 256 }) : null,
+        imageUrl: card ? `attachment://${CARD_NAME}` : imageUrl,
+      });
       payload.embeds = [embed];
+      // Mentions inside an embed never ping, so the mention also goes in the message text.
+      if (template.includes('{mention}')) payload.content = `<@${member.id}>`;
       return payload;
     } catch (error) {
       appLogger.warn('Invalid welcome embed; falling back to text', 'Welcome', {

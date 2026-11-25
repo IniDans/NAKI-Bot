@@ -17,6 +17,8 @@ export interface CardInput {
   memberCount: number;
   avatar: Buffer | null;
   accent?: string | null;
+  /** Optional picture drawn behind everything, cropped to fill the card. */
+  background?: Buffer | null;
 }
 
 /** "#abc" or "#aabbcc" (case-insensitive); anything else falls back to the default accent. */
@@ -69,6 +71,22 @@ function drawAvatar(ctx: SKRSContext2D, image: Awaited<ReturnType<typeof loadIma
   ctx.restore();
 }
 
+type CanvasImage = Awaited<ReturnType<typeof loadImage>>;
+
+/** Draws the image cropped to cover the whole card, then darkens it so the text stays readable. */
+function drawBackground(ctx: SKRSContext2D, image: CanvasImage) {
+  const scale = Math.max(CARD_WIDTH / image.width, CARD_HEIGHT / image.height);
+  const w = image.width * scale;
+  const h = image.height * scale;
+  ctx.drawImage(image, (CARD_WIDTH - w) / 2, (CARD_HEIGHT - h) / 2, w, h);
+  const shade = ctx.createLinearGradient(0, 0, CARD_WIDTH, 0);
+  shade.addColorStop(0, 'rgba(18, 17, 15, 0.55)');
+  shade.addColorStop(0.3, 'rgba(18, 17, 15, 0.72)');
+  shade.addColorStop(1, 'rgba(18, 17, 15, 0.82)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+}
+
 /** PNG welcome card: avatar on the left, name and member number on the right, accent rule on the edge. */
 export async function renderWelcomeCard(input: CardInput): Promise<Buffer> {
   const family = ensureFont();
@@ -78,6 +96,9 @@ export async function renderWelcomeCard(input: CardInput): Promise<Buffer> {
 
   ctx.fillStyle = BACKGROUND;
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+  // A background that fails to decode just leaves the plain card.
+  const background = input.background ? await loadImage(input.background).catch(() => null) : null;
+  if (background && background.width > 0 && background.height > 0) drawBackground(ctx, background);
   ctx.fillStyle = accent;
   ctx.fillRect(0, 0, 10, CARD_HEIGHT);
 
@@ -130,13 +151,24 @@ export async function renderWelcomeCard(input: CardInput): Promise<Buffer> {
   return canvas.toBuffer('image/png');
 }
 
-/** Downloads the member's avatar for the card; the card falls back to an initial when this fails. */
-export async function fetchAvatar(url: string): Promise<Buffer | null> {
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** Downloads an image for the card (avatar or background); null on any failure or when it is too big. */
+export async function fetchImage(url: string, maxBytes = MAX_IMAGE_BYTES): Promise<Buffer | null> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
-    return Buffer.from(await res.arrayBuffer());
+    const declared = Number(res.headers.get('content-length') ?? 0);
+    if (declared > maxBytes) {
+      await res.body?.cancel();
+      return null;
+    }
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return buffer.length > maxBytes ? null : buffer;
   } catch {
     return null;
   }
 }
+
+/** The card falls back to an initial when the avatar cannot be downloaded. */
+export const fetchAvatar = (url: string) => fetchImage(url);

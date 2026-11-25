@@ -1,5 +1,7 @@
-﻿import { GuildMember, PartialGuildMember, TextChannel } from 'discord.js';
+﻿import { GuildMember, PartialGuildMember, TextChannel, type MessageCreateOptions } from 'discord.js';
+import { Colors } from '../../config/constants.js';
 import { guildService } from '../../services/database/guild.service.js';
+import { buildGreetingEmbed, readGreetingEmbed, safeImageUrl } from '../../utils/greeting-embed.js';
 import { renderPlaceholders } from '../../utils/placeholders.js';
 import { appLogger } from '../../utils/logger.js';
 
@@ -17,6 +19,33 @@ export function buildLeaveContent(member: GuildMember | PartialGuildMember, temp
   });
 }
 
+type LeaveConfig = Awaited<ReturnType<typeof guildService.getLeaveConfig>>;
+
+/** Plain text, or an embed with the optional avatar thumbnail and background image. */
+function buildPayload(member: GuildMember | PartialGuildMember, config: LeaveConfig): MessageCreateOptions {
+  const content = buildLeaveContent(member, config.message ?? DEFAULT_LEAVE_MESSAGE);
+  const payload: MessageCreateOptions = { allowedMentions: { parse: [] } };
+  const settings = readGreetingEmbed(config.embedData);
+  if (settings) {
+    try {
+      const embed = buildGreetingEmbed({
+        description: content,
+        title: settings.title ? buildLeaveContent(member, settings.title) : null,
+        color: config.color ?? Colors.LEAVE,
+        thumbnailUrl: settings.avatar && member.user ? member.user.displayAvatarURL({ extension: 'png', size: 256 }) : null,
+        imageUrl: safeImageUrl(config.imageUrl),
+      });
+      return { ...payload, embeds: [embed] };
+    } catch (error) {
+      appLogger.warn('Invalid leave embed; falling back to text', 'Leave', {
+        guildId: member.guild.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return { ...payload, content };
+}
+
 export const leaveModule = {
   async handleMemberLeave(member: GuildMember | PartialGuildMember): Promise<boolean> {
     const config = await guildService.getLeaveConfig(member.guild.id);
@@ -31,10 +60,7 @@ export const leaveModule = {
       return false;
     }
 
-    await channel.send({
-      content: buildLeaveContent(member, config.message ?? DEFAULT_LEAVE_MESSAGE),
-      allowedMentions: { parse: [] },
-    });
+    await channel.send(buildPayload(member, config));
     return true;
   },
 };
