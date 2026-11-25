@@ -54,7 +54,8 @@ export const greetingTestModule = {
       const requests = await prisma.greetingTest.findMany({ where: { guildId, result: null }, orderBy: { createdAt: 'asc' }, take: 5 });
       for (const request of requests) {
         let result: string;
-        if (Date.now() - request.createdAt.getTime() > MAX_AGE_MS) {
+        const started = Date.now();
+        if (started - request.createdAt.getTime() > MAX_AGE_MS) {
           result = 'Kedaluwarsa.';
         } else {
           try {
@@ -64,7 +65,15 @@ export const greetingTestModule = {
             result = 'Bot gagal mengirim pesan. Periksa izin NAKI di channel itu.';
           }
         }
-        await prisma.greetingTest.update({ where: { id: request.id }, data: { result } }).catch(() => undefined);
+        appLogger.info('Greeting test handled', 'GreetingTest', {
+          guildId,
+          kind: request.kind,
+          result,
+          waitedMs: started - request.createdAt.getTime(),
+          sendMs: Date.now() - started,
+        });
+        // updateMany: the dashboard may have stopped waiting and deleted the row already; that is not an error.
+        await prisma.greetingTest.updateMany({ where: { id: request.id }, data: { result } }).catch(() => undefined);
       }
     } catch (error) {
       appLogger.warn('Greeting test poll failed', 'GreetingTest', { guildId, error: error instanceof Error ? error.message : String(error) });
