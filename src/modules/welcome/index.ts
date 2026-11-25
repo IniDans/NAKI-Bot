@@ -1,4 +1,4 @@
-﻿import { AttachmentBuilder, GuildMember, TextChannel, type MessageCreateOptions } from 'discord.js';
+﻿import { AttachmentBuilder, GuildMember, type MessageCreateOptions } from 'discord.js';
 import { guildService } from '../../services/database/guild.service.js';
 import { renderPlaceholders } from '../../utils/placeholders.js';
 import { appLogger } from '../../utils/logger.js';
@@ -92,7 +92,8 @@ export const welcomeModule = {
     if (!config.enabled || !config.channelId) return false;
 
     const channel = member.guild.channels.cache.get(config.channelId);
-    if (!(channel instanceof TextChannel)) {
+    // Text and announcement channels both work; the dashboard offers both.
+    if (!channel?.isTextBased() || !channel.isSendable()) {
       appLogger.warn('Configured welcome channel is unavailable', 'Welcome', {
         guildId: member.guild.id,
         channelId: config.channelId,

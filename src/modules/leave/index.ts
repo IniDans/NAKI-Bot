@@ -1,4 +1,4 @@
-﻿import { GuildMember, PartialGuildMember, TextChannel, type MessageCreateOptions } from 'discord.js';
+﻿import { GuildMember, PartialGuildMember, type MessageCreateOptions } from 'discord.js';
 import { Colors } from '../../config/constants.js';
 import { guildService } from '../../services/database/guild.service.js';
 import { buildGreetingEmbed, readGreetingEmbed, safeImageUrl } from '../../utils/greeting-embed.js';
@@ -13,7 +13,8 @@ export function buildLeaveContent(member: GuildMember | PartialGuildMember, temp
     userId: member.id,
     username: user?.username ?? 'Unknown user',
     displayName: 'displayName' in member ? member.displayName : user?.displayName ?? user?.username ?? 'Unknown user',
-    mention: '',
+    // Rendered as a mention but never pings (allowedMentions is empty); the dashboard offers {mention} here too.
+    mention: `<@${member.id}>`,
     serverName: member.guild.name,
     memberCount: member.guild.memberCount,
   });
@@ -52,7 +53,8 @@ export const leaveModule = {
     if (!config.enabled || !config.channelId) return false;
 
     const channel = member.guild.channels.cache.get(config.channelId);
-    if (!(channel instanceof TextChannel)) {
+    // Text and announcement channels both work; the dashboard offers both.
+    if (!channel?.isTextBased() || !channel.isSendable()) {
       appLogger.warn('Configured leave channel is unavailable', 'Leave', {
         guildId: member.guild.id,
         channelId: config.channelId,
