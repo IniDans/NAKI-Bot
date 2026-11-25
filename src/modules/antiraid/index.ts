@@ -10,6 +10,9 @@ import { everyoneSendState, parseSnapshot, restoreStep, withGuildLock, type Lock
 
 const prisma = db.client;
 const joinWindows = new Map<string, number[]>();
+/** Incident still being fed by the current raid, so a 50-account raid is one incident and one log message. */
+// Stored before the database write finishes, because raid joins arrive concurrently.
+const activeIncidents = new Map<string, { id: Promise<string | null>; lastJoin: number }>();
 
 export interface LockdownResult {
   status: 'locked' | 'already_locked';
@@ -148,17 +151,38 @@ function unlockGuild(guild: Guild, reason: string): Promise<UnlockResult> {
 }
 
 export const antiraidModule = {
-  async handleMemberJoin(member: GuildMember): Promise<void> {
+  /**
+   * Counts the join and reacts to a raid. Returns true while a raid or lockdown is going on, so the caller can
+   * skip welcome messages that would otherwise flood the channel with raid accounts.
+   */
+  async handleMemberJoin(member: GuildMember): Promise<boolean> {
     const config = await guildService.getSecurityConfig(member.guild.id);
-    if (!config.antiRaidEnabled) return;
+    if (!config.antiRaidEnabled) return config.isLockedDown;
     const windowMs = Math.max(1, config.raidTimeWindowSeconds) * 1000;
+    const now = Date.now();
     const timestamps = cleanup(joinWindows.get(member.guild.id) ?? [], windowMs);
-    timestamps.push(Date.now());
+    timestamps.push(now);
     joinWindows.set(member.guild.id, timestamps);
-    if (timestamps.length < config.raidJoinThreshold) return;
+    if (timestamps.length < config.raidJoinThreshold) return config.isLockedDown;
+
+    const accountAgeDays = Math.floor((now - member.user.createdTimestamp) / 86_400_000);
+    const suspicious = accountAgeDays < config.minimumAccountAgeDays && member.moderatable;
+    const timeoutMs = Math.min(config.lockdownDurationMinutes * 60_000, 28 * 24 * 60 * 60 * 1000);
+
+    // Same raid as an incident opened moments ago: count the join, time out suspicious accounts, but don't open
+    // another incident or post another log message.
+    const active = activeIncidents.get(member.guild.id);
+    if (active && now - active.lastJoin < windowMs) {
+      active.lastJoin = now;
+      const id = await active.id;
+      if (suspicious) await member.timeout(timeoutMs, `Anti-Raid incident ${id ?? ''}`.trim()).catch(() => undefined);
+      if (id) await prisma.raidIncident.update({ where: { id }, data: { joinCount: { increment: 1 } } }).catch(() => undefined);
+      return true;
+    }
 
     const alreadyLocked = config.isLockedDown;
-    const incident = await prisma.raidIncident.create({
+    // Promise.resolve runs the query exactly once even though two places wait on it.
+    const creating = Promise.resolve(prisma.raidIncident.create({
       data: {
         guildId: member.guild.id,
         threatLevel: timestamps.length >= config.raidJoinThreshold * 2 ? ThreatLevel.CRITICAL : ThreatLevel.HIGH,
@@ -168,11 +192,15 @@ export const antiraidModule = {
         usernames: [member.user.username],
         actionsTaken: alreadyLocked ? ['ALERT'] : ['ALERT', 'LOCKDOWN'],
       },
+    }));
+    activeIncidents.set(member.guild.id, { id: creating.then((row) => row.id, () => null), lastJoin: now });
+    const incident = await creating.catch((error: unknown) => {
+      activeIncidents.delete(member.guild.id);
+      throw error;
     });
-    const accountAgeDays = Math.floor((Date.now() - member.user.createdTimestamp) / 86_400_000);
     const actionsTaken = ['ALERT'];
-    if (accountAgeDays < config.minimumAccountAgeDays && member.moderatable) {
-      await member.timeout(Math.min(config.lockdownDurationMinutes * 60_000, 28 * 24 * 60 * 60 * 1000), `Anti-Raid incident ${incident.id}`).catch(() => undefined);
+    if (suspicious) {
+      await member.timeout(timeoutMs, `Anti-Raid incident ${incident.id}`).catch(() => undefined);
       actionsTaken.push('TIMEOUT_SUSPICIOUS_ACCOUNT');
     }
     const lockdown = alreadyLocked ? null : await lockGuild(member.guild, `Anti-Raid incident ${incident.id}`);
@@ -189,6 +217,7 @@ export const antiraidModule = {
       metadata: { incidentId: incident.id, accountAgeDays, actionsTaken: actionsTaken.join(', ') },
     });
     appLogger.security('Anti-raid triggered', member.guild.id, { incidentId: incident.id, joins: timestamps.length });
+    return true;
   },
 
   lockdown(guild: Guild, reason = 'Manual security lockdown'): Promise<LockdownResult> {
